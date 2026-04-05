@@ -1,239 +1,193 @@
-import React, { useState, useEffect } from "react";
+import React from "react";
 import {
-  Box, Typography, Card, CardContent, TextField, MenuItem,
-  Select, FormControl, InputLabel, Button, Chip, IconButton,
-  Table, TableBody, TableCell, TableContainer, TableHead, TableRow,
-  InputAdornment, Tooltip, TableSortLabel, Alert, Dialog, DialogTitle,
-  DialogContent, DialogActions, Grid,
+  Box, Typography, Grid, Card, CardContent, Chip,
+  LinearProgress, Divider, Avatar,
 } from "@mui/material";
-import SearchIcon from "@mui/icons-material/Search";
-import AddIcon from "@mui/icons-material/Add";
-import EditIcon from "@mui/icons-material/Edit";
-import DeleteIcon from "@mui/icons-material/Delete";
-import FilterListOffIcon from "@mui/icons-material/FilterListOff";
+import {
+  BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
+} from "recharts";
 import useStore from "../store";
-import { CATEGORIES, CATEGORY_COLORS } from "../mockdata";
-import dayjs from "dayjs";
+import { computeMonthlyData, computeCategoryBreakdown, CATEGORY_COLORS } from "../mockdata";
+import EmojiEventsIcon from "@mui/icons-material/EmojiEvents";
+import TrendingUpIcon from "@mui/icons-material/TrendingUp";
+import SavingsIcon from "@mui/icons-material/Savings";
+import WarningAmberIcon from "@mui/icons-material/WarningAmber";
 
 const fmt = (n) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(n);
-const EMPTY = { description: "", amount: "", category: "Food & Dining", type: "expense", date: new Date().toISOString().split("T")[0] };
 
-// ── Add / Edit Dialog ─────────────────────────────────────────────────────────
-function TransactionDialog({ open, onClose, editTx }) {
-  const addTransaction = useStore((s) => s.addTransaction);
-  const updateTransaction = useStore((s) => s.updateTransaction);
-  const [form, setForm] = useState(EMPTY);
-  const [errors, setErrors] = useState({});
-
-  useEffect(() => {
-    setForm(editTx ? { ...editTx, amount: String(editTx.amount) } : EMPTY);
-    setErrors({});
-  }, [editTx, open]);
-
-  const set = (key, val) => setForm((f) => ({ ...f, [key]: val }));
-
-  const handleSubmit = () => {
-    const e = {};
-    if (!form.description.trim()) e.description = "Required";
-    if (!form.amount || isNaN(form.amount) || +form.amount <= 0) e.amount = "Must be > 0";
-    if (Object.keys(e).length) { setErrors(e); return; }
-    editTx ? updateTransaction(editTx.id, form) : addTransaction(form);
-    onClose();
-  };
-
+function InsightCard({ icon, title, value, sub, color }) {
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="sm" fullWidth
-      PaperProps={{ sx: { bgcolor: "background.paper", borderRadius: 3 } }}>
-      <DialogTitle><Typography fontWeight={700}>{editTx ? "Edit Transaction" : "Add Transaction"}</Typography></DialogTitle>
-      <DialogContent sx={{ pt: 1 }}>
-        <Grid container spacing={2} sx={{ mt: 0 }}>
-          <Grid item xs={12}>
-            <TextField label="Description" value={form.description} onChange={(e) => set("description", e.target.value)}
-              fullWidth size="small" error={!!errors.description} helperText={errors.description} />
-          </Grid>
-          <Grid item xs={6}>
-            <TextField label="Amount ($)" value={form.amount} onChange={(e) => set("amount", e.target.value)}
-              fullWidth size="small" type="number" error={!!errors.amount} helperText={errors.amount} />
-          </Grid>
-          <Grid item xs={6}>
-            <TextField label="Date" value={form.date} onChange={(e) => set("date", e.target.value)}
-              fullWidth size="small" type="date" InputLabelProps={{ shrink: true }} />
-          </Grid>
-          <Grid item xs={6}>
-            <FormControl fullWidth size="small">
-              <InputLabel>Type</InputLabel>
-              <Select value={form.type} onChange={(e) => set("type", e.target.value)} label="Type">
-                <MenuItem value="income">Income</MenuItem>
-                <MenuItem value="expense">Expense</MenuItem>
-              </Select>
-            </FormControl>
-          </Grid>
-          <Grid item xs={6}>
-            <FormControl fullWidth size="small">
-              <InputLabel>Category</InputLabel>
-              <Select value={form.category} onChange={(e) => set("category", e.target.value)} label="Category">
-                {CATEGORIES.map((c) => <MenuItem key={c} value={c}>{c}</MenuItem>)}
-              </Select>
-            </FormControl>
-          </Grid>
-        </Grid>
-      </DialogContent>
-      <DialogActions sx={{ p: 2.5, pt: 1 }}>
-        <Button onClick={onClose} color="inherit">Cancel</Button>
-        <Button onClick={handleSubmit} variant="contained">{editTx ? "Update" : "Add"}</Button>
-      </DialogActions>
-    </Dialog>
+    <Card sx={{ height: "100%" }}>
+      <CardContent sx={{ p: 3 }}>
+        <Box sx={{ display: "flex", gap: 2, alignItems: "flex-start" }}>
+          <Avatar sx={{ bgcolor: `${color}22`, color }}>{icon}</Avatar>
+          <Box>
+            <Typography variant="subtitle2" color="text.secondary">{title}</Typography>
+            <Typography variant="h6" fontWeight={700} sx={{ color, lineHeight: 1.2, my: 0.3 }}>{value}</Typography>
+            <Typography variant="caption" color="text.secondary">{sub}</Typography>
+          </Box>
+        </Box>
+      </CardContent>
+    </Card>
   );
 }
 
-// ── Transactions Page ─────────────────────────────────────────────────────────
-export default function Transactions() {
-  const role = useStore((s) => s.role);
-  const filters = useStore((s) => s.filters);
-  const setFilter = useStore((s) => s.setFilter);
-  const resetFilters = useStore((s) => s.resetFilters);
-  const getFiltered = useStore((s) => s.getFilteredTransactions);
-  const deleteTransaction = useStore((s) => s.deleteTransaction);
+function ChartTooltip({ active, payload, label }) {
+  if (!active || !payload?.length) return null;
+  return (
+    <Box sx={{ bgcolor: "#1E2035", border: "1px solid rgba(108,99,255,0.3)", borderRadius: 2, p: 1.5 }}>
+      <Typography variant="caption" color="text.secondary">{label}</Typography>
+      {payload.map((p) => (
+        <Box key={p.dataKey} sx={{ display: "flex", justifyContent: "space-between", gap: 2 }}>
+          <Typography variant="caption" sx={{ color: p.fill }}>{p.name}</Typography>
+          <Typography variant="caption" fontWeight={700}>{fmt(p.value)}</Typography>
+        </Box>
+      ))}
+    </Box>
+  );
+}
 
-  const [dialogOpen, setDialogOpen] = useState(false);
-  const [editTx, setEditTx] = useState(null);
+export default function Insights() {
+  const transactions = useStore((s) => s.transactions);
+  const monthly = computeMonthlyData(transactions);
+  const categories = computeCategoryBreakdown(transactions);
+  const total = categories.reduce((s, c) => s + c.value, 0);
 
-  const rows = getFiltered();
-
-  const handleSort = (col) => {
-    if (filters.sortBy === col) setFilter("sortDir", filters.sortDir === "asc" ? "desc" : "asc");
-    else { setFilter("sortBy", col); setFilter("sortDir", "desc"); }
-  };
+  const topCategory = categories[0];
+  const lastTwo = monthly.slice(-2);
+  const prev = lastTwo[0];
+  const curr = lastTwo[1] || lastTwo[0];
+  const expenseChange = prev && curr
+    ? (((curr.expenses - prev.expenses) / prev.expenses) * 100).toFixed(1)
+    : 0;
+  const avgSavings = monthly.length
+    ? (monthly.reduce((s, m) => s + m.balance, 0) / monthly.length).toFixed(0)
+    : 0;
+  const highSpendMonths = monthly.filter((m) => m.expenses > m.income);
 
   return (
     <Box>
-      <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", mb: 3 }}>
-        <Box>
-          <Typography variant="h4">Transactions</Typography>
-          <Typography variant="subtitle2">{rows.length} records found</Typography>
-        </Box>
-        {role === "admin" && (
-          <Button variant="contained" startIcon={<AddIcon />} onClick={() => { setEditTx(null); setDialogOpen(true); }}>
-            Add Transaction
-          </Button>
-        )}
+      <Box sx={{ mb: 3 }}>
+        <Typography variant="h4">Insights</Typography>
+        <Typography variant="subtitle2">Patterns and observations from your spending</Typography>
       </Box>
 
-      {role === "viewer" && (
-        <Alert severity="info" sx={{ mb: 2, borderRadius: 2 }}>
-          You're in <strong>Viewer</strong> mode. Switch to Admin to add or edit transactions.
-        </Alert>
-      )}
+      <Grid container spacing={2.5}>
+        {/* Insight Cards */}
+        <Grid item xs={12} sm={6} md={3}>
+          <InsightCard icon={<EmojiEventsIcon />} title="Top Spending Category"
+            value={topCategory?.name || "—"} sub={topCategory ? fmt(topCategory.value) + " total" : "No data"}
+            color="#FFB347" />
+        </Grid>
+        <Grid item xs={12} sm={6} md={3}>
+          <InsightCard icon={<TrendingUpIcon />} title="Expense Change"
+            value={`${expenseChange > 0 ? "+" : ""}${expenseChange}%`} sub="vs previous month"
+            color={expenseChange > 0 ? "#FF6B6B" : "#00D9A3"} />
+        </Grid>
+        <Grid item xs={12} sm={6} md={3}>
+          <InsightCard icon={<SavingsIcon />} title="Avg Monthly Savings"
+            value={fmt(avgSavings)} sub="across all months" color="#6C63FF" />
+        </Grid>
+        <Grid item xs={12} sm={6} md={3}>
+          <InsightCard icon={<WarningAmberIcon />} title="Deficit Months"
+            value={`${highSpendMonths.length} month${highSpendMonths.length !== 1 ? "s" : ""}`}
+            sub="expenses exceeded income"
+            color={highSpendMonths.length > 0 ? "#FF6B6B" : "#00D9A3"} />
+        </Grid>
 
-      {/* Filters */}
-      <Card sx={{ mb: 2.5 }}>
-        <CardContent sx={{ p: 2 }}>
-          <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1.5, alignItems: "center" }}>
-            <TextField
-              placeholder="Search..." size="small" value={filters.search}
-              onChange={(e) => setFilter("search", e.target.value)}
-              InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment> }}
-              sx={{ minWidth: 200 }}
-            />
-            <FormControl size="small" sx={{ minWidth: 120 }}>
-              <InputLabel>Type</InputLabel>
-              <Select value={filters.type} onChange={(e) => setFilter("type", e.target.value)} label="Type">
-                <MenuItem value="all">All</MenuItem>
-                <MenuItem value="income">Income</MenuItem>
-                <MenuItem value="expense">Expense</MenuItem>
-              </Select>
-            </FormControl>
-            <FormControl size="small" sx={{ minWidth: 150 }}>
-              <InputLabel>Category</InputLabel>
-              <Select value={filters.category} onChange={(e) => setFilter("category", e.target.value)} label="Category">
-                <MenuItem value="all">All Categories</MenuItem>
-                {CATEGORIES.map((c) => <MenuItem key={c} value={c}>{c}</MenuItem>)}
-              </Select>
-            </FormControl>
-            <Tooltip title="Reset filters">
-              <IconButton onClick={resetFilters} size="small"><FilterListOffIcon fontSize="small" /></IconButton>
-            </Tooltip>
-          </Box>
-        </CardContent>
-      </Card>
+        {/* Bar Chart */}
+        <Grid item xs={12} md={7}>
+          <Card>
+            <CardContent sx={{ p: 3 }}>
+              <Typography variant="h6" gutterBottom>Monthly Income vs Expenses</Typography>
+              <Box sx={{ height: 280 }}>
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={monthly} barCategoryGap="30%">
+                    <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.05)" />
+                    <XAxis dataKey="month" tick={{ fill: "#8B92B8", fontSize: 11 }} axisLine={false} tickLine={false} />
+                    <YAxis tick={{ fill: "#8B92B8", fontSize: 11 }} axisLine={false} tickLine={false} tickFormatter={(v) => `$${v / 1000}k`} />
+                    <Tooltip content={<ChartTooltip />} />
+                    <Bar dataKey="income" name="Income" fill="#00D9A3" radius={[4, 4, 0, 0]} />
+                    <Bar dataKey="expenses" name="Expenses" fill="#FF6B6B" radius={[4, 4, 0, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </Box>
+            </CardContent>
+          </Card>
+        </Grid>
 
-      {/* Table */}
-      <Card>
-        <TableContainer>
-          <Table size="small">
-            <TableHead>
-              <TableRow>
-                <TableCell>
-                  <TableSortLabel active={filters.sortBy === "date"} direction={filters.sortBy === "date" ? filters.sortDir : "desc"} onClick={() => handleSort("date")}>
-                    Date
-                  </TableSortLabel>
-                </TableCell>
-                <TableCell>Description</TableCell>
-                <TableCell>Category</TableCell>
-                <TableCell>Type</TableCell>
-                <TableCell align="right">
-                  <TableSortLabel active={filters.sortBy === "amount"} direction={filters.sortBy === "amount" ? filters.sortDir : "desc"} onClick={() => handleSort("amount")}>
-                    Amount
-                  </TableSortLabel>
-                </TableCell>
-                {role === "admin" && <TableCell align="center">Actions</TableCell>}
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {rows.length === 0 ? (
-                <TableRow>
-                  <TableCell colSpan={6} align="center" sx={{ py: 6 }}>
-                    <Typography color="text.secondary">No transactions match your filters.</Typography>
-                  </TableCell>
-                </TableRow>
-              ) : (
-                rows.map((tx) => (
-                  <TableRow key={tx.id} hover sx={{ "&:hover": { bgcolor: "rgba(108,99,255,0.04)" } }}>
-                    <TableCell>
-                      <Typography variant="body2" color="text.secondary">{dayjs(tx.date).format("MMM D, YYYY")}</Typography>
-                    </TableCell>
-                    <TableCell>
-                      <Typography variant="body2" fontWeight={600}>{tx.description}</Typography>
-                    </TableCell>
-                    <TableCell>
-                      <Chip label={tx.category} size="small" sx={{
-                        bgcolor: `${CATEGORY_COLORS[tx.category]}22`,
-                        color: CATEGORY_COLORS[tx.category],
-                        fontWeight: 600, fontSize: "0.7rem",
+        {/* Category Rankings */}
+        <Grid item xs={12} md={5}>
+          <Card sx={{ height: "100%" }}>
+            <CardContent sx={{ p: 3 }}>
+              <Typography variant="h6" gutterBottom>Category Rankings</Typography>
+              <Typography variant="subtitle2" color="text.secondary" sx={{ mb: 2 }}>% of total spending</Typography>
+              <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                {categories.map((cat, i) => (
+                  <Box key={cat.name}>
+                    <Box sx={{ display: "flex", justifyContent: "space-between", mb: 0.5 }}>
+                      <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+                        <Typography variant="caption" color="text.secondary" sx={{ minWidth: 16 }}>#{i + 1}</Typography>
+                        <Typography variant="body2" fontWeight={600}>{cat.name}</Typography>
+                      </Box>
+                      <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+                        <Typography variant="body2" fontWeight={700}>{fmt(cat.value)}</Typography>
+                        <Chip label={`${((cat.value / total) * 100).toFixed(1)}%`} size="small" sx={{
+                          bgcolor: `${CATEGORY_COLORS[cat.name]}22`, color: CATEGORY_COLORS[cat.name],
+                          fontWeight: 700, fontSize: "0.65rem", height: 20,
+                        }} />
+                      </Box>
+                    </Box>
+                    <LinearProgress variant="determinate" value={(cat.value / total) * 100}
+                      sx={{
+                        height: 5, borderRadius: 5, bgcolor: "rgba(255,255,255,0.06)",
+                        "& .MuiLinearProgress-bar": { bgcolor: CATEGORY_COLORS[cat.name], borderRadius: 5 },
                       }} />
-                    </TableCell>
-                    <TableCell>
-                      <Chip label={tx.type} size="small" sx={{
-                        bgcolor: tx.type === "income" ? "rgba(0,217,163,0.15)" : "rgba(255,107,107,0.15)",
-                        color: tx.type === "income" ? "#00D9A3" : "#FF6B6B",
-                        fontWeight: 700, textTransform: "capitalize", fontSize: "0.7rem",
-                      }} />
-                    </TableCell>
-                    <TableCell align="right">
-                      <Typography variant="body2" fontWeight={700}
-                        sx={{ color: tx.type === "income" ? "#00D9A3" : "#FF6B6B" }}>
-                        {tx.type === "income" ? "+" : "-"}{fmt(tx.amount)}
-                      </Typography>
-                    </TableCell>
-                    {role === "admin" && (
-                      <TableCell align="center">
-                        <IconButton size="small" sx={{ color: "primary.main" }} onClick={() => { setEditTx(tx); setDialogOpen(true); }}>
-                          <EditIcon fontSize="small" />
-                        </IconButton>
-                        <IconButton size="small" sx={{ color: "error.main" }} onClick={() => deleteTransaction(tx.id)}>
-                          <DeleteIcon fontSize="small" />
-                        </IconButton>
-                      </TableCell>
-                    )}
-                  </TableRow>
-                ))
-              )}
-            </TableBody>
-          </Table>
-        </TableContainer>
-      </Card>
+                  </Box>
+                ))}
+              </Box>
+            </CardContent>
+          </Card>
+        </Grid>
 
-      <TransactionDialog open={dialogOpen} onClose={() => setDialogOpen(false)} editTx={editTx} />
+        {/* Observations */}
+        <Grid item xs={12}>
+          <Card>
+            <CardContent sx={{ p: 3 }}>
+              <Typography variant="h6" gutterBottom>📝 Observations</Typography>
+              <Divider sx={{ mb: 2 }} />
+              <Grid container spacing={2}>
+                {[
+                  {
+                    text: `Your biggest expense category is ${topCategory?.name || "unknown"}, accounting for ${total ? ((topCategory?.value / total) * 100).toFixed(1) : 0}% of total spending.`,
+                    color: "#FFB347",
+                  },
+                  {
+                    text: `Your expenses ${expenseChange > 0 ? "increased" : "decreased"} by ${Math.abs(expenseChange)}% compared to the previous month.`,
+                    color: expenseChange > 0 ? "#FF6B6B" : "#00D9A3",
+                  },
+                  {
+                    text: `You've averaged ${fmt(avgSavings)} in monthly savings. ${avgSavings > 500 ? "Great job maintaining positive cash flow! 🎉" : "Consider reviewing your expenses to improve savings."}`,
+                    color: "#6C63FF",
+                  },
+                  {
+                    text: highSpendMonths.length > 0
+                      ? `You had ${highSpendMonths.length} month(s) where expenses exceeded income. Keep an eye on these patterns.`
+                      : "All months show positive cash flow — excellent financial health! ✅",
+                    color: highSpendMonths.length > 0 ? "#FF6B6B" : "#00D9A3",
+                  },
+                ].map((obs, i) => (
+                  <Grid item xs={12} sm={6} key={i}>
+                    <Box sx={{ p: 2, borderRadius: 2, bgcolor: `${obs.color}10`, borderLeft: `3px solid ${obs.color}` }}>
+                      <Typography variant="body2">{obs.text}</Typography>
+                    </Box>
+                  </Grid>
+                ))}
+              </Grid>
+            </CardContent>
+          </Card>
+        </Grid>
+      </Grid>
     </Box>
   );
 }
